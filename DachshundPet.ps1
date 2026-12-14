@@ -1,12 +1,15 @@
 ﻿#requires -Version 5.1
 # =============================================================================
-# 臘腸狗桌寵 V1.21.2 - 旺旺, a dachshund desktop pet (low-risk edition)
+# 臘腸狗桌寵 V1.43.0 - 旺旺, a dachshund desktop pet (low-risk edition)
 #   Made from Fighter V24.7: only the dachshund is kept.
 #   * Offline only: this program contains no network code.
 #   * Writes only into its own folder, and only when something goes wrong
 #     (DachshundPet_Error_*.txt, at most 5 files per run). One exception: the alarm clocks
 #     are remembered in %APPDATA%\DachshundPet\alarms.txt (deleted together with the last alarm), and a
 #     birthday that is set in %APPDATA%\DachshundPet\birthday.txt.
+#   * V1.43.0: Christmas clothes from 12/20 to 12/26, the birthday party clothes on New Year's Day (1/1),
+#     and small snowflakes around 旺旺 from 12/20 to 12/26 (drawn inside 旺旺's own window, smooth-edge
+#     display only; no full-screen window). Switched off = remembered in %APPDATA%\DachshundPet\snow.txt.
 #   * 'Welcome back': reads only how long the PC has not been used (Windows' idle time), never what was typed.
 #   * Alarm clock and automatic barking: play sounds\wangwang_bark*.wav (旺旺's real bark: two, three or four barks)
 #     with Windows' own sound player.
@@ -191,7 +194,7 @@ if (-not [string]::IsNullOrEmpty($UpdateMode)) {
     }
     exit 0
 }
-$script:appVersion = 'V1.42.0'
+$script:appVersion = 'V1.43.0'
 $script:appTitle = '臘腸狗桌寵 ' + $script:appVersion + '（旺旺）'
 try { $Host.UI.RawUI.WindowTitle = '旺旺（臘腸狗桌寵）- 關閉這個視窗會結束旺旺' } catch { }
 Add-Type -AssemblyName System.Windows.Forms
@@ -802,6 +805,97 @@ function Add-LightsToFrame([System.Drawing.Graphics]$g, [int]$w, [int]$h) {
     }
 }
 
+function Test-SnowSeason {
+    # 12/20 to 12/26: small snowflakes float around 旺旺 (checked about every 3 seconds, not every tick).
+    if (($script:clockTick - $script:snowCheckTick) -ge 50 -or $script:snowCheckTick -lt 0) {
+        $script:snowCheckTick = $script:clockTick
+        $now = Get-Date
+        $script:snowSeason = ($now.Month -eq 12 -and $now.Day -ge 20 -and $now.Day -le 26)
+    }
+    return $script:snowSeason
+}
+
+function Update-Snow {
+    # Moves the snowflakes one step. Only in the smooth-edge display, inside 旺旺's own window (no full-screen window).
+    # Redraws every 2nd tick (about 8 times a second); fast asleep the timer is slower, so it snows slowly too.
+    $want = ($script:snowEnabled -and $script:smoothMode -and -not $script:dogHidden -and (Test-SnowSeason))
+    if (-not $want) {
+        if ($script:snowFlakes.Count -gt 0) { $script:snowFlakes.Clear(); $script:viewDirty = $true }
+        return
+    }
+    if ($script:snowFlakes.Count -eq 0) {
+        for ($i = 0; $i -lt $script:snowCount; $i++) { [void]$script:snowFlakes.Add((New-SnowFlake $true)) }
+    }
+    if (($script:clockTick % 2) -ne 0) { return }
+    foreach ($f in $script:snowFlakes) {
+        $f[1] = [double]$f[1] + [double]$f[2]
+        $f[4] = [double]$f[4] + 0.12
+        if ([double]$f[1] -gt 1.04) {
+            $n = New-SnowFlake $false
+            for ($j = 0; $j -lt 6; $j++) { $f[$j] = $n[$j] }
+        }
+    }
+    $script:viewDirty = $true
+}
+
+function New-SnowFlake([bool]$anywhere) {
+    # @(x 0..1, y 0..1, fall per step, size 0..1, sway phase, sway width) in parts of the window.
+    $r = $script:rng
+    $y = if ($anywhere) { $r.NextDouble() } else { -0.04 - $r.NextDouble() * 0.10 }
+    return [object[]]@($r.NextDouble(), $y, (0.008 + $r.NextDouble() * 0.010), $r.NextDouble(), ($r.NextDouble() * 6.283), (0.012 + $r.NextDouble() * 0.020))
+}
+
+function Add-SnowToFrame([System.Drawing.Graphics]$g, [int]$w, [int]$h) {
+    if ($script:snowFlakes.Count -eq 0) { return }
+    $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+    $base = [double][Math]::Min($w, $h)
+    $edge = [System.Drawing.Color]::FromArgb(150, 120, 150, 190)
+    foreach ($f in $script:snowFlakes) {
+        $y = [double]$f[1]
+        if ($y -lt -0.02) { continue }
+        $x = [double]$f[0] + [Math]::Sin([double]$f[4]) * [double]$f[5]
+        $rad = $base * (0.007 + 0.007 * [double]$f[3])
+        if ($rad -lt 1.5) { $rad = 1.5 }
+        # Fades out near the bottom of the window.
+        $a = 1.0
+        if ($y -gt 0.85) { $a = [Math]::Max(0.0, (1.04 - $y) / 0.19) }
+        $cx = $x * $w
+        $cy = $y * $h
+        $fill = [System.Drawing.SolidBrush]::new([System.Drawing.Color]::FromArgb([int](235 * $a), 255, 255, 255))
+        $pen = [System.Drawing.Pen]::new([System.Drawing.Color]::FromArgb([int]($edge.A * $a), $edge), [single][Math]::Max(1.0, $rad * 0.35))
+        try {
+            $g.FillEllipse($fill, [single]($cx - $rad), [single]($cy - $rad), [single]($rad * 2), [single]($rad * 2))
+            $g.DrawEllipse($pen, [single]($cx - $rad), [single]($cy - $rad), [single]($rad * 2), [single]($rad * 2))
+        } finally {
+            $pen.Dispose()
+            $fill.Dispose()
+        }
+    }
+}
+
+function Save-SnowSetting {
+    # Only 'switched off' is written down (snow.txt = 0); switched on again = the file is deleted.
+    try {
+        if ([string]::IsNullOrEmpty($script:snowFile)) { return }
+        if ($script:snowEnabled) {
+            if (Test-Path -LiteralPath $script:snowFile) { Remove-Item -LiteralPath $script:snowFile -Force }
+            return
+        }
+        $dir = Split-Path -Parent $script:snowFile
+        if (-not (Test-Path -LiteralPath $dir)) { $null = New-Item -ItemType Directory -Path $dir -Force }
+        [System.IO.File]::WriteAllText($script:snowFile, '0', [System.Text.UTF8Encoding]::new($false))
+    } catch {
+        $null = Write-ErrorLog ('飄雪設定沒辦法記下來：' + $_.ToString())
+    }
+}
+
+function Import-SnowSetting {
+    try {
+        if ([string]::IsNullOrEmpty($script:snowFile) -or -not (Test-Path -LiteralPath $script:snowFile)) { return }
+        if (([System.IO.File]::ReadAllText($script:snowFile)).Trim() -eq '0') { $script:snowEnabled = $false }
+    } catch { }
+}
+
 function Get-SirenPlayer {
     if ($null -ne $script:sirenPlayer) { return $script:sirenPlayer }
     $wav = Join-Path $PSScriptRoot 'sounds\siren.wav'
@@ -926,6 +1020,9 @@ function Update-SmoothView {
                 $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::NearestNeighbor
                 $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::Half
                 $g.DrawImage($script:dogBitmap, [System.Drawing.Rectangle]::new(0, 0, $w, $h))
+            }
+            if ($script:snowFlakes.Count -gt 0) {
+                try { Add-SnowToFrame $g $w $h } catch { $script:snowFlakes.Clear() }
             }
             if ($script:lightTicks -gt 0 -and $null -ne $script:dogBitmap) {
                 try { Add-LightsToFrame $g $w $h } catch { $script:lightTicks = 0 }
@@ -5160,7 +5257,11 @@ function Get-HolidayOutfit([DateTime]$d) {
     if ($script:dragonBoat -contains $ymd) { return @('zongzi', '端午節快樂！旺旺變成粽子了～') }
     if ($script:midAutumn -contains $ymd) { return @('rabbit', '中秋節快樂！旺旺變成小兔子了～') }
     if ($md -eq '10-31') { return @('halloween', '萬聖節快樂！不給糖就搗蛋～') }
-    if ($md -eq '12-24' -or $md -eq '12-25') { return @('xmas', '聖誕快樂！汪汪～') }
+    # Christmas clothes from 12/20 to 12/26 (V1.43.0): 'coming soon' before Christmas Eve, 'Merry Christmas' from 12/24.
+    if ($d.Month -eq 12 -and $d.Day -ge 20 -and $d.Day -le 23) { return @('xmas', '聖誕節快到了～旺旺換上聖誕裝！') }
+    if ($d.Month -eq 12 -and $d.Day -ge 24 -and $d.Day -le 26) { return @('xmas', '聖誕快樂！汪汪～') }
+    # New Year's Day: the birthday party clothes (the birthday above still comes first).
+    if ($md -eq '01-01') { return @('party', '新年快樂！汪汪～') }
     return $null
 }
 
@@ -5365,6 +5466,20 @@ function Set-PlaySetting([string]$name, [bool]$on) {
             $script:planeSoundEnabled = $on
             if (-not $on -and $script:loopKey -eq 'prop') { Stop-SirenLoop }
             if ($on) { Set-Bubble '開飛機時噗噗噗～' } else { Set-Bubble '好，飛機安安靜靜地飛' }
+        }
+        'snow' {
+            $script:snowEnabled = $on
+            Save-SnowSetting
+            $script:snowCheckTick = -1
+            if (-not $on) {
+                $script:snowFlakes.Clear()
+                $script:viewDirty = $true
+                Set-Bubble '好，不飄雪了'
+            } elseif (Test-SnowSeason) {
+                if ($script:smoothMode) { Set-Bubble '下雪囉～旺旺身邊飄小雪花！' } else { Set-Bubble '飄雪要用平滑邊緣顯示才看得到喔' }
+            } else {
+                Set-Bubble '12/20～12/26 旺旺身邊會飄小雪花～'
+            }
         }
         'daily' {
             $script:dailyEnabled = $on
@@ -6630,6 +6745,11 @@ try {
     $script:outfitLights = @{}
     $script:lightTicks = 0
     $script:sirenEnabled = $true
+    $script:snowEnabled = $true        # V1.43.0: snowflakes around 旺旺 from 12/20 to 12/26 (互動設定)
+    $script:snowFlakes = New-Object System.Collections.ArrayList
+    $script:snowCount = 14
+    $script:snowSeason = $false
+    $script:snowCheckTick = -1
     $script:sirenPlayer = $null
     $script:sirenLastTick = -100000
     $script:sirenRunning = $false
@@ -6712,6 +6832,9 @@ try {
     Import-Birthday
     $script:dotFile = ''
     if (-not [string]::IsNullOrEmpty($script:alarmFile)) { $script:dotFile = Join-Path (Split-Path -Parent $script:alarmFile) 'dot.txt' }
+    $script:snowFile = ''
+    if (-not [string]::IsNullOrEmpty($script:alarmFile)) { $script:snowFile = Join-Path (Split-Path -Parent $script:alarmFile) 'snow.txt' }
+    Import-SnowSetting
     # Checking for a new version (關於旺旺 → 檢查更新).
     $script:updFile = ''
     if (-not [string]::IsNullOrEmpty($script:alarmFile)) { $script:updFile = Join-Path (Split-Path -Parent $script:alarmFile) 'update.txt' }
@@ -7390,7 +7513,7 @@ try {
     })
     [void]$cms.Items.Add($miNight)
     $miPlay = New-Object System.Windows.Forms.ToolStripMenuItem('互動設定')
-    foreach ($playInfo in @(@('離開電腦時等你、回來時迎接你', 'away'), @('滑鼠在牠面前左右晃會撲過來', 'tease'), @('滑鼠一直繞圈圈會跑過來追', 'circle'), @('肚子餓、口渴會來討吃的', 'hunger'), @('節日自動換衣服', 'holiday'), @('從右下角叫旺旺時，被視窗擋住會打破螢幕衝出來', 'glass'), @('滑鼠停在頭上會瞇眼享受摸頭', 'headpat'), @('穿警察巡邏車汪汪跑起來時發出鳴笛聲（警示燈一樣會閃）', 'siren'), @('旺旺會隨地大便（右鍵「清潔」掃乾淨）', 'poop'), @('旺旺的小聲音（嚼嚼、舔水、打呼）', 'sounds'), @('早安、午餐、下班時間會來找你', 'daily'), @('開飛機時發出螺旋槳聲', 'propsnd'))) {
+    foreach ($playInfo in @(@('離開電腦時等你、回來時迎接你', 'away'), @('滑鼠在牠面前左右晃會撲過來', 'tease'), @('滑鼠一直繞圈圈會跑過來追', 'circle'), @('肚子餓、口渴會來討吃的', 'hunger'), @('節日自動換衣服', 'holiday'), @('從右下角叫旺旺時，被視窗擋住會打破螢幕衝出來', 'glass'), @('滑鼠停在頭上會瞇眼享受摸頭', 'headpat'), @('穿警察巡邏車汪汪跑起來時發出鳴笛聲（警示燈一樣會閃）', 'siren'), @('旺旺會隨地大便（右鍵「清潔」掃乾淨）', 'poop'), @('旺旺的小聲音（嚼嚼、舔水、打呼）', 'sounds'), @('早安、午餐、下班時間會來找你', 'daily'), @('開飛機時發出螺旋槳聲', 'propsnd'), @('聖誕節前後旺旺身邊飄雪（12/20～12/26）', 'snow'))) {
         $playItem = New-Object System.Windows.Forms.ToolStripMenuItem([string]$playInfo[0])
         $playItem.Tag = [string]$playInfo[1]
         $playItem.CheckOnClick = $true
@@ -7400,6 +7523,7 @@ try {
             $playItem.Checked = $false
             $playItem.Enabled = $false
         }
+        if ([string]$playInfo[1] -eq 'snow') { $playItem.Checked = [bool]$script:snowEnabled }
         if ([string]$playInfo[1] -eq 'away' -and -not $script:idleAvailable) {
             # This PC does not let the program read the idle time: shown greyed out.
             $playItem.Checked = $false
@@ -8564,6 +8688,14 @@ try {
                 $script:lightTicks--
                 if ($script:outfitLights.Count -eq 0) { $script:lightTicks = 0 }
                 $script:viewDirty = $true
+            }
+
+            # 7c) 12/20-12/26: snowflakes around 旺旺 (inside its own window)
+            try { Update-Snow } catch {
+                # Something went wrong: no snow for the rest of this run (not written down).
+                $script:snowEnabled = $false
+                $script:snowFlakes.Clear()
+                $null = Write-ErrorLog ('飄雪錯誤，這次先不飄雪：' + $_.ToString())
             }
 
             # 8) Prepare one picture in the background per tick, so the first action does not stutter
