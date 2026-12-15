@@ -1,6 +1,6 @@
 ﻿#requires -Version 5.1
 # =============================================================================
-# 臘腸狗桌寵 V1.43.0 - 旺旺, a dachshund desktop pet (low-risk edition)
+# 臘腸狗桌寵 V1.44.0 - 旺旺, a dachshund desktop pet (low-risk edition)
 #   Made from Fighter V24.7: only the dachshund is kept.
 #   * Offline only: this program contains no network code.
 #   * Writes only into its own folder, and only when something goes wrong
@@ -9,7 +9,9 @@
 #     birthday that is set in %APPDATA%\DachshundPet\birthday.txt.
 #   * V1.43.0: Christmas clothes from 12/20 to 12/26, the birthday party clothes on New Year's Day (1/1),
 #     and small snowflakes around 旺旺 from 12/20 to 12/26 (drawn inside 旺旺's own window, smooth-edge
-#     display only; no full-screen window). Switched off = remembered in %APPDATA%\DachshundPet\snow.txt.
+#     display only; no full-screen window).
+#   * V1.44.0: every switch in 互動設定 is remembered in %APPDATA%\DachshundPet\play.txt (written when one is
+#     changed; the V1.43.0 snow.txt is read once and then replaced by play.txt).
 #   * 'Welcome back': reads only how long the PC has not been used (Windows' idle time), never what was typed.
 #   * Alarm clock and automatic barking: play sounds\wangwang_bark*.wav (旺旺's real bark: two, three or four barks)
 #     with Windows' own sound player.
@@ -194,7 +196,7 @@ if (-not [string]::IsNullOrEmpty($UpdateMode)) {
     }
     exit 0
 }
-$script:appVersion = 'V1.43.0'
+$script:appVersion = 'V1.44.0'
 $script:appTitle = '臘腸狗桌寵 ' + $script:appVersion + '（旺旺）'
 try { $Host.UI.RawUI.WindowTitle = '旺旺（臘腸狗桌寵）- 關閉這個視窗會結束旺旺' } catch { }
 Add-Type -AssemblyName System.Windows.Forms
@@ -873,27 +875,88 @@ function Add-SnowToFrame([System.Drawing.Graphics]$g, [int]$w, [int]$h) {
     }
 }
 
-function Save-SnowSetting {
-    # Only 'switched off' is written down (snow.txt = 0); switched on again = the file is deleted.
-    try {
-        if ([string]::IsNullOrEmpty($script:snowFile)) { return }
-        if ($script:snowEnabled) {
-            if (Test-Path -LiteralPath $script:snowFile) { Remove-Item -LiteralPath $script:snowFile -Force }
-            return
-        }
-        $dir = Split-Path -Parent $script:snowFile
-        if (-not (Test-Path -LiteralPath $dir)) { $null = New-Item -ItemType Directory -Path $dir -Force }
-        [System.IO.File]::WriteAllText($script:snowFile, '0', [System.Text.UTF8Encoding]::new($false))
-    } catch {
-        $null = Write-ErrorLog ('飄雪設定沒辦法記下來：' + $_.ToString())
+# 互動設定 (V1.44.0): every switch is remembered in %APPDATA%\DachshundPet\play.txt, one 'name=1' or 'name=0' per line.
+$script:playKeys = @('away', 'tease', 'circle', 'hunger', 'holiday', 'glass', 'headpat', 'siren', 'poop', 'sounds', 'daily', 'propsnd', 'snow')
+
+function Get-PlaySetting([string]$name) {
+    switch ($name) {
+        'away' { return [bool]$script:awayEnabled }
+        'tease' { return [bool]$script:teaseEnabled }
+        'circle' { return [bool]$script:circleEnabled }
+        'hunger' { return [bool]$script:hungerEnabled }
+        'holiday' { return [bool]$script:holidayEnabled }
+        'glass' { return [bool]$script:glassEnabled }
+        'headpat' { return [bool]$script:headPatEnabled }
+        'siren' { return [bool]$script:sirenEnabled }
+        'poop' { return [bool]$script:poopEnabled }
+        'sounds' { return [bool]$script:dogSounds }
+        'daily' { return [bool]$script:dailyEnabled }
+        'propsnd' { return [bool]$script:planeSoundEnabled }
+        'snow' { return [bool]$script:snowEnabled }
+    }
+    return $true
+}
+
+function Set-PlaySettingValue([string]$name, [bool]$on) {
+    # Only the switch itself (no bubble, nothing else): used when the remembered settings are read at start.
+    switch ($name) {
+        'away' { $script:awayEnabled = ($on -and $script:idleAvailable) }
+        'tease' { $script:teaseEnabled = $on }
+        'circle' { $script:circleEnabled = $on }
+        'hunger' { $script:hungerEnabled = $on }
+        'holiday' { $script:holidayEnabled = $on }
+        'glass' { $script:glassEnabled = $on }
+        'headpat' { $script:headPatEnabled = $on }
+        'siren' { $script:sirenEnabled = $on }
+        'poop' { $script:poopEnabled = $on }
+        'sounds' { $script:dogSounds = $on }
+        'daily' { $script:dailyEnabled = $on }
+        'propsnd' { $script:planeSoundEnabled = $on }
+        'snow' { $script:snowEnabled = $on }
     }
 }
 
-function Import-SnowSetting {
+function Save-PlaySettings {
     try {
-        if ([string]::IsNullOrEmpty($script:snowFile) -or -not (Test-Path -LiteralPath $script:snowFile)) { return }
-        if (([System.IO.File]::ReadAllText($script:snowFile)).Trim() -eq '0') { $script:snowEnabled = $false }
+        if ([string]::IsNullOrEmpty($script:playFile)) { return }
+        $lines = New-Object System.Collections.Generic.List[string]
+        foreach ($k in $script:playKeys) {
+            $v = Get-PlaySetting $k
+            # 'away' greyed out on this PC: keep what was remembered before.
+            if ($k -eq 'away' -and -not $script:idleAvailable) { $v = $script:playAwaySaved }
+            $lines.Add($k + '=' + $(if ($v) { '1' } else { '0' }))
+        }
+        $dir = Split-Path -Parent $script:playFile
+        if (-not (Test-Path -LiteralPath $dir)) { $null = New-Item -ItemType Directory -Path $dir -Force }
+        [System.IO.File]::WriteAllLines($script:playFile, [string[]]$lines, [System.Text.UTF8Encoding]::new($false))
+        # The V1.43.0 snow.txt is no longer needed once play.txt is written.
+        if (-not [string]::IsNullOrEmpty($script:snowFile) -and (Test-Path -LiteralPath $script:snowFile)) { Remove-Item -LiteralPath $script:snowFile -Force }
+    } catch {
+        $null = Write-ErrorLog ('互動設定沒辦法記下來：' + $_.ToString())
+    }
+}
+
+function Import-PlaySettings {
+    # V1.43.0 remembered only 'no snow' (snow.txt = 0); play.txt (V1.44.0) has every switch and wins.
+    try {
+        if (-not [string]::IsNullOrEmpty($script:snowFile) -and (Test-Path -LiteralPath $script:snowFile)) {
+            if (([System.IO.File]::ReadAllText($script:snowFile)).Trim() -eq '0') { $script:snowEnabled = $false }
+        }
     } catch { }
+    try {
+        if ([string]::IsNullOrEmpty($script:playFile) -or -not (Test-Path -LiteralPath $script:playFile)) { return }
+        foreach ($line in [System.IO.File]::ReadAllLines($script:playFile)) {
+            $m = [regex]::Match([string]$line, '^\s*([a-z]+)\s*=\s*([01])\s*$')
+            if (-not $m.Success) { continue }
+            $k = $m.Groups[1].Value
+            if ($script:playKeys -notcontains $k) { continue }
+            $on = ($m.Groups[2].Value -eq '1')
+            if ($k -eq 'away') { $script:playAwaySaved = $on }
+            Set-PlaySettingValue $k $on
+        }
+    } catch {
+        $null = Write-ErrorLog ('互動設定讀取失敗（這次用預設值）：' + $_.ToString())
+    }
 }
 
 function Get-SirenPlayer {
@@ -5431,6 +5494,11 @@ function Invoke-DogBeg {
 }
 
 function Set-PlaySetting([string]$name, [bool]$on) {
+    Set-PlaySettingBody $name $on
+    Save-PlaySettings
+}
+
+function Set-PlaySettingBody([string]$name, [bool]$on) {
     switch ($name) {
         'away' {
             $script:awayEnabled = $on
@@ -5469,7 +5537,6 @@ function Set-PlaySetting([string]$name, [bool]$on) {
         }
         'snow' {
             $script:snowEnabled = $on
-            Save-SnowSetting
             $script:snowCheckTick = -1
             if (-not $on) {
                 $script:snowFlakes.Clear()
@@ -6834,7 +6901,9 @@ try {
     if (-not [string]::IsNullOrEmpty($script:alarmFile)) { $script:dotFile = Join-Path (Split-Path -Parent $script:alarmFile) 'dot.txt' }
     $script:snowFile = ''
     if (-not [string]::IsNullOrEmpty($script:alarmFile)) { $script:snowFile = Join-Path (Split-Path -Parent $script:alarmFile) 'snow.txt' }
-    Import-SnowSetting
+    $script:playFile = ''
+    if (-not [string]::IsNullOrEmpty($script:alarmFile)) { $script:playFile = Join-Path (Split-Path -Parent $script:alarmFile) 'play.txt' }
+    $script:playAwaySaved = $true
     # Checking for a new version (關於旺旺 → 檢查更新).
     $script:updFile = ''
     if (-not [string]::IsNullOrEmpty($script:alarmFile)) { $script:updFile = Join-Path (Split-Path -Parent $script:alarmFile) 'update.txt' }
@@ -6968,6 +7037,8 @@ try {
     $script:bubbleFont = $null
     $script:bubble = $null
     Update-BubbleFont
+    # 互動設定 remembered from last time (after every switch has its default above).
+    Import-PlaySettings
 
     # ----- Main window -----
     $form = $null
@@ -7517,13 +7588,12 @@ try {
         $playItem = New-Object System.Windows.Forms.ToolStripMenuItem([string]$playInfo[0])
         $playItem.Tag = [string]$playInfo[1]
         $playItem.CheckOnClick = $true
-        $playItem.Checked = $true
+        $playItem.Checked = [bool](Get-PlaySetting ([string]$playInfo[1]))
         if ([string]$playInfo[1] -eq 'glass' -and $false) {
             # Needs the smooth-edge display: shown greyed out.
             $playItem.Checked = $false
             $playItem.Enabled = $false
         }
-        if ([string]$playInfo[1] -eq 'snow') { $playItem.Checked = [bool]$script:snowEnabled }
         if ([string]$playInfo[1] -eq 'away' -and -not $script:idleAvailable) {
             # This PC does not let the program read the idle time: shown greyed out.
             $playItem.Checked = $false
